@@ -7,7 +7,7 @@ return [
         ['key' => 'bottle_20ml', 'label' => 'Bottle 20ml', 'capacity_box' => 16665, 'aliases' => ['BOTTLE20', 'BOTTLE,20']],
         ['key' => 'bottle_40ml', 'label' => 'Bottle 40ml', 'capacity_box' => 16665, 'aliases' => ['BOTTLE40', 'BOTTLE,40']],
         ['key' => 'bottle_70ml', 'label' => 'Bottle 70ml', 'capacity_box' => 24000, 'aliases' => ['BOTTLE70', 'BOTTLE,70']],
-        ['key' => 'part_return', 'label' => 'PART RETURN', 'capacity_box' => 5000],
+        ['key' => 'part_return', 'label' => 'PART RETURN', 'capacity_box' => 1000, 'is_return_bucket' => true],
         ['key' => 'prism_inj', 'label' => 'PRISM INJ', 'capacity_box' => 15700],
         ['key' => 'sakura', 'label' => 'SAKURA', 'capacity_box' => 21000],
         ['key' => 'n3_cover_m', 'label' => 'N3 COVER M', 'capacity_box' => 100000],

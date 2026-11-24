@@ -37,15 +37,17 @@ class DashboardController extends Controller
 
         $receivingOpenTotal = $this->tableSummary('fg_receiving_scans');
         $deliveryTotal = $this->tableSummary('fg_delivery_scans');
-        $totalReceive = $this->sumSummary($receivingOpenTotal, $deliveryTotal);
+        $returnTotal = $this->tableSummary('fg_return_scans');
+        $totalReceive = $this->sumSummary($this->sumSummary($receivingOpenTotal, $deliveryTotal), $returnTotal);
 
-        // Stock formula utama: receive - delivery.
+        // Stock formula utama: receive + return - delivery. Barang FG return (fg_return_scans) adalah
+        // barang delivery yang dikembalikan ke gudang, jadi dihitung sebagai stock yang sama dengan receiving.
         $stockRows = max(0, $totalReceive['rows'] - $deliveryTotal['rows']);
         $stockQty = max(0, $totalReceive['qty'] - $deliveryTotal['qty']);
 
         $receivingByPartName = $this->summaryByPartName('fg_receiving_scans');
         $deliveryByPartName = $this->summaryByPartName('fg_delivery_scans');
-        $itemTypeCapacities = $this->buildItemTypeCapacities($receivingByPartName, $deliveryByPartName);
+        $itemTypeCapacities = $this->buildItemTypeCapacities($receivingByPartName, $deliveryByPartName, $returnTotal);
         $configuredWarehouseCapacity = (int) config('fg_storage.warehouse_capacity_box', 0);
         $typeCapacityTotal = (int) collect($itemTypeCapacities)
             ->filter(fn(array $item) => (bool) ($item['has_capacity'] ?? false))
@@ -71,6 +73,15 @@ class DashboardController extends Controller
                 $endDate
             )
         );
+        $receivingDaily = $this->mergeDailySummaries(
+            $receivingDaily,
+            $this->dailyRangeSummary(
+                'fg_return_scans',
+                self::RECEIVE_DATE_EXPRESSION,
+                $startDate,
+                $endDate
+            )
+        );
         $deliveryDaily = $this->dailyRangeSummary(
             'fg_delivery_scans',
             self::DELIVERY_DATE_EXPRESSION,
@@ -79,8 +90,11 @@ class DashboardController extends Controller
         );
 
         $receivingBeforeStart = $this->sumSummary(
-            $this->summaryBeforeDate('fg_receiving_scans', self::RECEIVE_DATE_EXPRESSION, $startDate),
-            $this->summaryBeforeDate('fg_delivery_scans', self::RECEIVE_DATE_EXPRESSION, $startDate)
+            $this->sumSummary(
+                $this->summaryBeforeDate('fg_receiving_scans', self::RECEIVE_DATE_EXPRESSION, $startDate),
+                $this->summaryBeforeDate('fg_delivery_scans', self::RECEIVE_DATE_EXPRESSION, $startDate)
+            ),
+            $this->summaryBeforeDate('fg_return_scans', self::RECEIVE_DATE_EXPRESSION, $startDate)
         );
         $deliveryBeforeStart = $this->summaryBeforeDate('fg_delivery_scans', self::DELIVERY_DATE_EXPRESSION, $startDate);
         $runningStockRows = $receivingBeforeStart['rows'] - $deliveryBeforeStart['rows'];
@@ -179,7 +193,7 @@ class DashboardController extends Controller
         return $mapped;
     }
 
-    private function buildItemTypeCapacities(Collection $receivingByPartName, Collection $deliveryByPartName): array
+    private function buildItemTypeCapacities(Collection $receivingByPartName, Collection $deliveryByPartName, array $returnTotal): array
     {
         $definitions = $this->itemTypeDefinitions();
         if ($definitions === []) {
@@ -210,6 +224,25 @@ class DashboardController extends Controller
         $this->applyPartSummaryToTypeStats($stats, $definitions, $receivingByPartName, $unmapped, 'receive');
         $this->applyPartSummaryToTypeStats($stats, $definitions, $deliveryByPartName, $unmapped, 'receive');
         $this->applyPartSummaryToTypeStats($stats, $definitions, $deliveryByPartName, $unmapped, 'delivery');
+
+        // FG return tidak dicampur ke stock zona jenis barang aslinya (walau jenis barangnya sama) —
+        // barang return punya kapasitas penyimpanannya sendiri, jadi seluruh total return masuk ke
+        // zona yang ditandai `is_return_bucket` di config (default: PART RETURN).
+        $returnBucketKey = null;
+        foreach ($definitions as $definition) {
+            if ($definition['is_return_bucket'] ?? false) {
+                $returnBucketKey = $definition['key'];
+                break;
+            }
+        }
+
+        if ($returnBucketKey !== null && isset($stats[$returnBucketKey])) {
+            $stats[$returnBucketKey]['receive_rows'] += max(0, (int) ($returnTotal['rows'] ?? 0));
+            $stats[$returnBucketKey]['receive_qty'] += max(0, (int) ($returnTotal['qty'] ?? 0));
+        } else {
+            $unmapped['receive_rows'] += max(0, (int) ($returnTotal['rows'] ?? 0));
+            $unmapped['receive_qty'] += max(0, (int) ($returnTotal['qty'] ?? 0));
+        }
 
         $result = [];
         foreach ($definitions as $definition) {
@@ -333,6 +366,7 @@ class DashboardController extends Controller
                 'label' => $label,
                 'capacity_qty' => max(0, (int) ($item['capacity_box'] ?? 0)),
                 'normalized_aliases' => $normalizedAliases,
+                'is_return_bucket' => (bool) ($item['is_return_bucket'] ?? false),
             ];
         }
 
